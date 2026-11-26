@@ -66,6 +66,10 @@
             <input id="late-only" type="checkbox" />
             Posted late
           </label>
+          <label class="filter-option">
+            <input id="videos-only" type="checkbox" />
+            Videos only
+          </label>
         </div>
       </div>
       <span id="result-count" class="result-count"></span>
@@ -151,14 +155,37 @@
       </svg>
     </button>
     <div class="detail-layout">
-      <div class="stage">
-        <figure class="stage-shot">
-          <img id="detail-front" class="stage-front" alt="Front camera" />
-          <button type="button" class="rotate-btn" data-rotate="front" aria-label="Rotate front photo 90 degrees" title="Rotate 90°">↻</button>
-        </figure>
-        <figure class="stage-shot">
-          <img id="detail-back" class="stage-back" alt="Back camera" />
-        </figure>
+      <div class="stage-wrap">
+        <div class="stage">
+          <figure class="stage-shot" id="detail-front-shot">
+            <img id="detail-front" class="stage-front" alt="Front camera" />
+            <video id="detail-front-video" class="stage-front stage-video" playsinline preload="auto" hidden></video>
+            <div id="detail-front-fallback" class="video-fallback" hidden></div>
+            <button type="button" class="expand-btn" data-expand="front" aria-label="Open front video fullscreen" title="Fullscreen" hidden>
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                <path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+              </svg>
+            </button>
+            <button type="button" class="rotate-btn" data-rotate="front" aria-label="Rotate front media 90 degrees" title="Rotate 90°">↻</button>
+          </figure>
+          <figure class="stage-shot" id="detail-back-shot">
+            <img id="detail-back" class="stage-back" alt="Back camera" />
+            <video id="detail-back-video" class="stage-back stage-video" playsinline preload="auto" hidden></video>
+            <div id="detail-back-fallback" class="video-fallback" hidden></div>
+            <button type="button" class="expand-btn" data-expand="back" aria-label="Open back video fullscreen" title="Fullscreen" hidden>
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                <path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+              </svg>
+            </button>
+          </figure>
+        </div>
+        <div id="stage-controls" class="video-controls" hidden>
+          <button type="button" id="video-play" class="vc-btn" aria-label="Play" title="Play / Pause (Space)"></button>
+          <span id="video-time" class="vc-time">0:00</span>
+          <input type="range" id="video-seek" class="vc-seek" min="0" max="1000" value="0" step="1" aria-label="Seek video" />
+          <span id="video-duration" class="vc-time">0:00</span>
+          <button type="button" id="video-mute" class="vc-btn" aria-label="Mute" title="Mute / Unmute (M)"></button>
+        </div>
       </div>
       <aside class="meta">
         <time id="detail-date"></time>
@@ -178,9 +205,10 @@
     </div>
   </dialog>
 
-  <dialog id="lightbox" class="lightbox" aria-label="Fullscreen photo">
-    <button type="button" id="lightbox-close" class="lightbox-close" aria-label="Close fullscreen photo">×</button>
+  <dialog id="lightbox" class="lightbox" aria-label="Fullscreen media">
+    <button type="button" id="lightbox-close" class="lightbox-close" aria-label="Close fullscreen view">×</button>
     <img id="lightbox-img" class="lightbox-img" alt="" />
+    <video id="lightbox-video" class="lightbox-video" controls playsinline preload="metadata" hidden></video>
   </dialog>
 
   <script src="config.js"></script>

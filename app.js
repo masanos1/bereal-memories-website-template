@@ -62,10 +62,23 @@ const els = {
   captionOnly: document.getElementById("caption-only"),
   onTimeOnly: document.getElementById("on-time-only"),
   lateOnly: document.getElementById("late-only"),
+  videosOnly: document.getElementById("videos-only"),
   resultCount: document.getElementById("result-count"),
   detail: document.getElementById("detail"),
   detailBack: document.getElementById("detail-back"),
+  detailBackVideo: document.getElementById("detail-back-video"),
+  detailBackFallback: document.getElementById("detail-back-fallback"),
+  detailBackExpand: document.querySelector('[data-expand="back"]'),
   detailFront: document.getElementById("detail-front"),
+  detailFrontVideo: document.getElementById("detail-front-video"),
+  detailFrontFallback: document.getElementById("detail-front-fallback"),
+  detailFrontExpand: document.querySelector('[data-expand="front"]'),
+  stageControls: document.getElementById("stage-controls"),
+  videoPlay: document.getElementById("video-play"),
+  videoTime: document.getElementById("video-time"),
+  videoSeek: document.getElementById("video-seek"),
+  videoDuration: document.getElementById("video-duration"),
+  videoMute: document.getElementById("video-mute"),
   detailDate: document.getElementById("detail-date"),
   detailCaption: document.getElementById("detail-caption"),
   detailTaken: document.getElementById("detail-taken"),
@@ -78,6 +91,7 @@ const els = {
   detailNext: document.getElementById("detail-next"),
   lightbox: document.getElementById("lightbox"),
   lightboxImg: document.getElementById("lightbox-img"),
+  lightboxVideo: document.getElementById("lightbox-video"),
   lightboxClose: document.getElementById("lightbox-close"),
   commentSearch: document.getElementById("comment-search"),
   commentResultCount: document.getElementById("comment-result-count"),
@@ -174,12 +188,15 @@ function setRotation(memory, side, degrees, { animateClockwise = false } = {}) {
   };
   if (side === "front") {
     applyImageRotation(els.detailFront, deg, detailOpts);
+    applyImageRotation(els.detailFrontVideo, deg, detailOpts);
   } else {
     applyImageRotation(els.detailBack, deg, detailOpts);
+    applyImageRotation(els.detailBackVideo, deg, detailOpts);
   }
 
   if (state.lightboxSide === side && els.lightbox.open) {
-    applyImageRotation(els.lightboxImg, deg, {
+    const lightboxMedia = els.lightboxVideo.hidden ? els.lightboxImg : els.lightboxVideo;
+    applyImageRotation(lightboxMedia, deg, {
       clockwiseStep: animateClockwise ? 90 : null,
     });
   }
@@ -356,6 +373,15 @@ async function loadConversations() {
     });
 }
 
+function isVideoMedia(media) {
+  if (!media) return false;
+  if (media.mediaType === "video") return true;
+  if (typeof media.mimeType === "string" && media.mimeType.startsWith("video/")) {
+    return true;
+  }
+  return /\.(mp4|mov|webm|m4v)$/i.test(String(media.path || ""));
+}
+
 function prepareMemories(raw, posts) {
   const postsByTaken = new Map(posts.map((p) => [p.takenAt, p]));
 
@@ -363,6 +389,19 @@ function prepareMemories(raw, posts) {
     .map((m, index) => {
       const taken = m.takenTime || m.date;
       const post = postsByTaken.get(m.takenTime) || null;
+      const primaryIsFront = Boolean(
+        post?.primary?.path &&
+          m.frontImage?.path &&
+          post.primary.path === m.frontImage.path,
+      );
+      const backPlaceholder = primaryIsFront
+        ? m.secondaryPlaceholder || post?.secondaryPlaceholder
+        : m.primaryPlaceholder || post?.primaryPlaceholder;
+      const frontPlaceholder = primaryIsFront
+        ? m.primaryPlaceholder || post?.primaryPlaceholder
+        : m.secondaryPlaceholder || post?.secondaryPlaceholder;
+      const frontIsVideo = isVideoMedia(m.frontImage);
+      const backIsVideo = isVideoMedia(m.backImage);
       return {
         index,
         taken,
@@ -372,6 +411,11 @@ function prepareMemories(raw, posts) {
         caption: (m.caption || "").trim(),
         frontUrl: mediaUrl(m.frontImage?.path),
         backUrl: mediaUrl(m.backImage?.path),
+        frontIsVideo,
+        backIsVideo,
+        hasVideo: frontIsVideo || backIsVideo,
+        frontPosterUrl: mediaUrl(frontPlaceholder?.path),
+        backPosterUrl: mediaUrl(backPlaceholder?.path),
         retakeCounter: Number(post?.retakeCounter || 0),
         mediaIds: [
           filenameStem(m.frontImage?.path),
@@ -414,12 +458,14 @@ function filteredMemories() {
   const captionOnly = els.captionOnly.checked;
   const onTimeOnly = els.onTimeOnly.checked;
   const lateOnly = els.lateOnly.checked;
+  const videosOnly = els.videosOnly.checked;
 
   return state.memories.filter((m) => {
     if (year && yearOf(m.taken) !== year) return false;
     if (captionOnly && !m.caption) return false;
     if (onTimeOnly && m.isLate) return false;
     if (lateOnly && !m.isLate) return false;
+    if (videosOnly && !m.hasVideo) return false;
     if (q && !m.caption.toLowerCase().includes(q)) return false;
     return true;
   });
@@ -432,7 +478,10 @@ function setFilterPanelOpen(open) {
 
 function syncFilterToggleState() {
   const active =
-    els.captionOnly.checked || els.onTimeOnly.checked || els.lateOnly.checked;
+    els.captionOnly.checked ||
+    els.onTimeOnly.checked ||
+    els.lateOnly.checked ||
+    els.videosOnly.checked;
   els.filterToggle.classList.toggle("is-active", active);
 }
 
@@ -511,28 +560,67 @@ function firstVisibleEntryIndex(entries, viewTop) {
   return lo;
 }
 
+function createCardMedia({ url, isVideo, posterUrl, className, alt, lazy }) {
+  if (isVideo && !posterUrl && url) {
+    const video = document.createElement("video");
+    video.className = className;
+    video.src = url;
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "metadata";
+    video.setAttribute("aria-hidden", "true");
+    return video;
+  }
+
+  const img = document.createElement("img");
+  img.className = className;
+  img.loading = lazy ? "lazy" : "eager";
+  img.decoding = "async";
+  img.alt = alt;
+  const src = isVideo ? posterUrl : url;
+  if (src) img.src = src;
+  return img;
+}
+
+function createVideoBadge() {
+  const badges = document.createElement("span");
+  badges.className = "card-badges";
+
+  const badge = document.createElement("span");
+  badge.className = "badge badge-video";
+  badge.innerHTML =
+    '<svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path fill="currentColor" d="M4.2 2.9a.75.75 0 0 1 1.13-.65l7.9 4.6a.75.75 0 0 1 0 1.3l-7.9 4.6a.75.75 0 0 1-1.13-.65V2.9Z"/></svg>Video';
+
+  badges.append(badge);
+  return badges;
+}
+
 function createMemoryCard(m, { lazy = true } = {}) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "card";
   btn.dataset.index = String(m.index);
 
-  const back = document.createElement("img");
-  back.className = "card-back";
-  back.loading = lazy ? "lazy" : "eager";
-  back.decoding = "async";
-  back.alt = m.caption || `BeReal on ${formatDay(m.taken)}`;
-  if (m.backUrl) back.src = m.backUrl;
+  const back = createCardMedia({
+    url: m.backUrl,
+    isVideo: m.backIsVideo,
+    posterUrl: m.backPosterUrl,
+    className: "card-back",
+    alt: m.caption || `BeReal on ${formatDay(m.taken)}`,
+    lazy,
+  });
 
   const frontWrap = document.createElement("span");
   frontWrap.className = "card-front-wrap";
 
-  const front = document.createElement("img");
-  front.className = "card-front";
-  front.loading = lazy ? "lazy" : "eager";
-  front.decoding = "async";
-  front.alt = "";
-  if (m.frontUrl) front.src = m.frontUrl;
+  const front = createCardMedia({
+    url: m.frontUrl,
+    isVideo: m.frontIsVideo,
+    posterUrl: m.frontPosterUrl,
+    className: "card-front",
+    alt: "",
+    lazy,
+  });
   frontWrap.append(front);
 
   const meta = document.createElement("span");
@@ -550,7 +638,9 @@ function createMemoryCard(m, { lazy = true } = {}) {
     meta.append(caption);
   }
 
-  btn.append(back, frontWrap, meta);
+  btn.append(back, frontWrap);
+  if (m.hasVideo) btn.append(createVideoBadge());
+  btn.append(meta);
   applyImageRotation(front, getRotation(m, "front"));
   btn.addEventListener("click", () => openDetail(m));
   return btn;
@@ -580,6 +670,11 @@ function mountVirtualEntry(entry) {
 function unmountVirtualEntry(el) {
   el.querySelectorAll("img").forEach((img) => {
     img.removeAttribute("src");
+  });
+  el.querySelectorAll("video").forEach((video) => {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
   });
   el.remove();
 }
@@ -779,14 +874,480 @@ function navigateDetail(delta) {
   clearDetailFocus();
 }
 
+const ICON_PLAY =
+  '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M7.5 5.4a1 1 0 0 1 1.52-.85l10.2 6.6a1 1 0 0 1 0 1.7l-10.2 6.6A1 1 0 0 1 7.5 18.6V5.4Z"/></svg>';
+const ICON_PAUSE =
+  '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.2" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.2" fill="currentColor"/></svg>';
+const ICON_VOLUME =
+  '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 9.5v5h3.8L13 19V5L7.8 9.5H4Z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16.5 8.8a4.8 4.8 0 0 1 0 6.4M19.3 6.2a8.5 8.5 0 0 1 0 11.6"/></svg>';
+const ICON_MUTED =
+  '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 9.5v5h3.8L13 19V5L7.8 9.5H4Z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="m16.5 9.5 5 5m0-5-5 5"/></svg>';
+
+const videoSync = {
+  token: 0,
+  playOp: 0,
+  playing: false,
+  muted: false,
+  scrubbing: false,
+  resumeAfterScrub: false,
+  waitingAutoplay: false,
+  raf: 0,
+  lastResyncMs: 0,
+  blobUrls: new Set(),
+  abortController: null,
+};
+
+function releaseStageBlobUrls() {
+  for (const blobUrl of videoSync.blobUrls) {
+    URL.revokeObjectURL(blobUrl);
+  }
+  videoSync.blobUrls.clear();
+}
+
+function abortStageVideoLoads() {
+  if (videoSync.abortController) {
+    videoSync.abortController.abort();
+    videoSync.abortController = null;
+  }
+}
+
+function formatVideoTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const total = Math.floor(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+function activeStageVideos() {
+  return [els.detailBackVideo, els.detailFrontVideo].filter(
+    (v) => v && !v.hidden && v.dataset.activeVideo === "1",
+  );
+}
+
+function masterStageVideo() {
+  const videos = activeStageVideos();
+  if (!videos.length) return null;
+  return videos[0];
+}
+
+function stageDuration() {
+  const durations = activeStageVideos()
+    .map((v) => v.duration)
+    .filter((d) => Number.isFinite(d) && d > 0);
+  return durations.length ? Math.max(...durations) : 0;
+}
+
+function stopVideoSyncLoop() {
+  if (videoSync.raf) {
+    cancelAnimationFrame(videoSync.raf);
+    videoSync.raf = 0;
+  }
+}
+
+function setSeekProgress(ratio) {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
+  els.videoSeek.value = String(Math.round(clamped * 1000));
+  els.videoSeek.style.setProperty("--progress", `${clamped * 100}%`);
+}
+
+function updateVideoControlsUI() {
+  const videos = activeStageVideos();
+  const hasVideos = videos.length > 0;
+  els.stageControls.hidden = !hasVideos;
+  if (!hasVideos) {
+    stopVideoSyncLoop();
+    return;
+  }
+
+  const playState = videoSync.playing ? "pause" : "play";
+  if (els.videoPlay.dataset.state !== playState) {
+    els.videoPlay.dataset.state = playState;
+    els.videoPlay.innerHTML = videoSync.playing ? ICON_PAUSE : ICON_PLAY;
+    els.videoPlay.setAttribute("aria-label", videoSync.playing ? "Pause" : "Play");
+  }
+
+  const muteState = videoSync.muted ? "muted" : "unmuted";
+  if (els.videoMute.dataset.state !== muteState) {
+    els.videoMute.dataset.state = muteState;
+    els.videoMute.innerHTML = videoSync.muted ? ICON_MUTED : ICON_VOLUME;
+    els.videoMute.setAttribute("aria-label", videoSync.muted ? "Unmute" : "Mute");
+  }
+
+  const master = masterStageVideo();
+  const duration = stageDuration();
+  els.videoDuration.textContent = formatVideoTime(duration);
+
+  if (!videoSync.scrubbing && master) {
+    const allEnded = videos.every((v) => v.ended);
+    const current = allEnded
+      ? duration
+      : Math.min(master.currentTime || 0, duration || master.currentTime || 0);
+    els.videoTime.textContent = formatVideoTime(current);
+    setSeekProgress(duration > 0 ? current / duration : 0);
+  }
+}
+
+function startVideoSyncLoop() {
+  if (videoSync.raf) return;
+  const tick = (now) => {
+    videoSync.raf = 0;
+    const videos = activeStageVideos();
+    if (!videoSync.playing || !videos.length) return;
+
+    const master = videos[0];
+    if (!videoSync.scrubbing && master && !master.paused) {
+      const target = master.currentTime;
+      for (let i = 1; i < videos.length; i += 1) {
+        const follower = videos[i];
+        const fDur = Number.isFinite(follower.duration) ? follower.duration : Infinity;
+        if (
+          !follower.seeking &&
+          follower.readyState >= 2 &&
+          target < fDur - 0.1 &&
+          Math.abs(follower.currentTime - target) > 0.15 &&
+          now - videoSync.lastResyncMs > 250
+        ) {
+          follower.currentTime = target;
+          videoSync.lastResyncMs = now;
+        }
+      }
+    }
+
+    updateVideoControlsUI();
+    videoSync.raf = requestAnimationFrame(tick);
+  };
+  videoSync.raf = requestAnimationFrame(tick);
+}
+
+function pauseStageVideos() {
+  videoSync.playOp += 1;
+  videoSync.waitingAutoplay = false;
+  videoSync.playing = false;
+  videoSync.resumeAfterScrub = false;
+  stopVideoSyncLoop();
+  for (const v of activeStageVideos()) {
+    v.pause();
+  }
+  updateVideoControlsUI();
+}
+
+function seekStageVideos(ratio) {
+  const videos = activeStageVideos();
+  const duration = stageDuration();
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
+  const target = duration > 0 ? clamped * duration : 0;
+  els.videoSeek.style.setProperty("--progress", `${clamped * 100}%`);
+  els.videoTime.textContent = formatVideoTime(target);
+  if (!videos.length || duration <= 0) return target;
+
+  for (const v of videos) {
+    if (!v.getAttribute("src") || v.readyState < 1) continue;
+    const maxT = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : target;
+    try {
+      v.currentTime = Math.min(target, maxT);
+    } catch {
+    }
+  }
+  return target;
+}
+
+function beginScrub() {
+  if (videoSync.scrubbing) return;
+  const videos = activeStageVideos();
+  if (!videos.length) return;
+  videoSync.scrubbing = true;
+  videoSync.waitingAutoplay = false;
+  videoSync.resumeAfterScrub = videoSync.playing;
+  if (videoSync.playing) {
+    videoSync.playOp += 1;
+    stopVideoSyncLoop();
+    for (const v of videos) {
+      v.pause();
+    }
+  }
+}
+
+function finishScrub() {
+  if (!videoSync.scrubbing) return;
+  videoSync.scrubbing = false;
+  const ratio = Number(els.videoSeek.value) / 1000;
+  const target = seekStageVideos(ratio);
+  const shouldResume = videoSync.resumeAfterScrub;
+  videoSync.resumeAfterScrub = false;
+
+  const duration = stageDuration();
+  if (shouldResume && !(duration > 0 && target >= duration - 0.05)) {
+    playStageVideos({ allowEndRestart: false, seekTo: target });
+  } else if (shouldResume) {
+    pauseStageVideos();
+  } else {
+    updateVideoControlsUI();
+  }
+}
+
+async function playStageVideos({
+  restart = false,
+  allowEndRestart = true,
+  seekTo = null,
+  token = videoSync.token,
+} = {}) {
+  const videos = activeStageVideos();
+  if (!videos.length || token !== videoSync.token) return;
+  if (!videos.every((v) => v.getAttribute("src") && v.readyState >= 1)) return;
+
+  const op = ++videoSync.playOp;
+  const master = videos[0];
+  const duration = stageDuration();
+  const atEnd =
+    seekTo == null &&
+    (restart ||
+      (allowEndRestart &&
+        (videos.every((v) => v.ended) ||
+          (duration > 0 && (master.currentTime || 0) >= duration - 0.05))));
+  const startTime = seekTo != null ? seekTo : atEnd ? 0 : master.currentTime || 0;
+
+  for (const v of videos) {
+    v.muted = videoSync.muted;
+    const maxT = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : startTime;
+    const target = Math.min(startTime, maxT);
+    if (seekTo != null || atEnd || Math.abs((v.currentTime || 0) - target) > 0.08) {
+      try {
+        v.currentTime = target;
+      } catch {
+      }
+    }
+  }
+
+  videoSync.waitingAutoplay = false;
+  videoSync.playing = true;
+  updateVideoControlsUI();
+
+  const tryPlay = () =>
+    Promise.all(
+      videos.map((v) => {
+        const maxT = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Infinity;
+        if (!atEnd && v.currentTime >= maxT - 0.05) return Promise.resolve();
+        return v.play();
+      }),
+    );
+
+  try {
+    await tryPlay();
+    if (token !== videoSync.token || op !== videoSync.playOp) return;
+    startVideoSyncLoop();
+  } catch {
+    if (token !== videoSync.token || op !== videoSync.playOp) return;
+    if (!videoSync.muted) {
+      videoSync.muted = true;
+      for (const v of videos) v.muted = true;
+      updateVideoControlsUI();
+      try {
+        await tryPlay();
+        if (token !== videoSync.token || op !== videoSync.playOp) return;
+        startVideoSyncLoop();
+        return;
+      } catch {
+      }
+    }
+    if (token !== videoSync.token || op !== videoSync.playOp) return;
+    pauseStageVideos();
+  }
+}
+
+function toggleStagePlay() {
+  if (!activeStageVideos().length) return;
+  if (videoSync.playing || videoSync.waitingAutoplay) {
+    pauseStageVideos();
+  } else {
+    playStageVideos();
+  }
+}
+
+function toggleStageMute() {
+  const videos = activeStageVideos();
+  if (!videos.length) return;
+  videoSync.muted = !videoSync.muted;
+  for (const v of videos) {
+    v.muted = videoSync.muted;
+  }
+  updateVideoControlsUI();
+}
+
+function maybeAutoplayStageVideos(token) {
+  if (token !== videoSync.token || !videoSync.waitingAutoplay) return;
+  const videos = activeStageVideos();
+  if (!videos.length) {
+    videoSync.waitingAutoplay = false;
+    updateVideoControlsUI();
+    return;
+  }
+  if (!videos.every((v) => v.getAttribute("src") && v.readyState >= 2)) return;
+  playStageVideos({ restart: true, token });
+}
+
+function resetVideoEl(video) {
+  if (!video) return;
+  video.onerror = null;
+  video.onloadedmetadata = null;
+  video.oncanplay = null;
+  video.onended = null;
+  delete video.dataset.activeVideo;
+  video.pause();
+  video.removeAttribute("src");
+  video.removeAttribute("poster");
+  video.load();
+}
+
+function stageEls(side) {
+  if (side === "front") {
+    return {
+      img: els.detailFront,
+      video: els.detailFrontVideo,
+      fallback: els.detailFrontFallback,
+      expand: els.detailFrontExpand,
+    };
+  }
+  return {
+    img: els.detailBack,
+    video: els.detailBackVideo,
+    fallback: els.detailBackFallback,
+    expand: els.detailBackExpand,
+  };
+}
+
+function showStageVideoFallback(side, url, posterUrl, token) {
+  const { img, video, fallback, expand } = stageEls(side);
+  resetVideoEl(video);
+  video.hidden = true;
+  expand.hidden = true;
+
+  if (posterUrl) {
+    img.src = posterUrl;
+    img.hidden = false;
+  } else {
+    img.removeAttribute("src");
+    img.hidden = true;
+  }
+
+  fallback.replaceChildren();
+  const msg = document.createElement("span");
+  msg.textContent = "This browser cannot decode this video format.";
+  const link = document.createElement("a");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = "Open video";
+  fallback.append(msg, link);
+  fallback.hidden = false;
+
+  updateVideoControlsUI();
+  maybeAutoplayStageVideos(token);
+}
+
+async function loadSeekableVideoSrc(video, url, memory, token, signal) {
+  try {
+    const res = await fetch(url, { signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    if (signal.aborted || token !== videoSync.token || state.activeMemory !== memory) {
+      return;
+    }
+    const blobUrl = URL.createObjectURL(blob);
+    videoSync.blobUrls.add(blobUrl);
+    video.src = blobUrl;
+  } catch (err) {
+    if (err?.name === "AbortError" || signal.aborted) return;
+    if (token !== videoSync.token || state.activeMemory !== memory) return;
+    video.src = url;
+  }
+}
+
+function configureStageSide(side, memory, token, signal) {
+  const { img, video, fallback, expand } = stageEls(side);
+  const url = side === "front" ? memory.frontUrl : memory.backUrl;
+  const isVideo = side === "front" ? memory.frontIsVideo : memory.backIsVideo;
+  const posterUrl = side === "front" ? memory.frontPosterUrl : memory.backPosterUrl;
+
+  resetVideoEl(video);
+  fallback.hidden = true;
+  fallback.replaceChildren();
+
+  if (isVideo && url) {
+    img.hidden = true;
+    if (posterUrl) img.src = posterUrl;
+    else img.removeAttribute("src");
+
+    video.dataset.activeVideo = "1";
+    video.hidden = false;
+    expand.hidden = false;
+    video.muted = videoSync.muted;
+    if (posterUrl) video.poster = posterUrl;
+    video.onerror = () => {
+      if (token !== videoSync.token || state.activeMemory !== memory) return;
+      showStageVideoFallback(side, url, posterUrl, token);
+    };
+    video.onloadedmetadata = () => {
+      if (token !== videoSync.token || state.activeMemory !== memory) return;
+      if (video.videoWidth === 0 || video.videoHeight === 0) {
+        showStageVideoFallback(side, url, posterUrl, token);
+        return;
+      }
+      updateVideoControlsUI();
+    };
+    video.oncanplay = () => {
+      maybeAutoplayStageVideos(token);
+    };
+    video.onended = () => {
+      if (token !== videoSync.token || videoSync.scrubbing) return;
+      const videos = activeStageVideos();
+      if (videos.every((v) => v.ended || v.paused)) {
+        videoSync.playing = false;
+        stopVideoSyncLoop();
+        updateVideoControlsUI();
+      }
+    };
+    loadSeekableVideoSrc(video, url, memory, token, signal);
+    return;
+  }
+
+  video.hidden = true;
+  expand.hidden = true;
+  img.hidden = false;
+  if (url) img.src = url;
+  else img.removeAttribute("src");
+}
+
 function openDetail(memory) {
   closeLightbox();
+  abortStageVideoLoads();
+  videoSync.token += 1;
+  videoSync.playOp += 1;
+  const token = videoSync.token;
+  videoSync.abortController = new AbortController();
+  const { signal } = videoSync.abortController;
+
+  stopVideoSyncLoop();
+  videoSync.playing = false;
+  videoSync.scrubbing = false;
+  videoSync.resumeAfterScrub = false;
+  videoSync.waitingAutoplay = Boolean(memory.hasVideo);
+  setSeekProgress(0);
+  els.videoTime.textContent = "0:00";
+  els.videoDuration.textContent = "0:00";
+
+  resetVideoEl(els.detailFrontVideo);
+  resetVideoEl(els.detailBackVideo);
+  releaseStageBlobUrls();
+
   state.activeMemory = memory;
-  if (memory.backUrl) els.detailBack.src = memory.backUrl;
-  else els.detailBack.removeAttribute("src");
-  if (memory.frontUrl) els.detailFront.src = memory.frontUrl;
-  else els.detailFront.removeAttribute("src");
-  snapImageRotation(els.detailFront, getRotation(memory, "front"), { fitSideways: true });
+  configureStageSide("back", memory, token, signal);
+  configureStageSide("front", memory, token, signal);
+  updateVideoControlsUI();
+
+  const frontRot = getRotation(memory, "front");
+  snapImageRotation(els.detailFront, frontRot, { fitSideways: true });
+  snapImageRotation(els.detailFrontVideo, frontRot, { fitSideways: true });
   els.detailDate.textContent = formatDay(memory.taken);
   els.detailCaption.textContent = memory.caption;
   els.detailTaken.textContent = formatTime(memory.taken);
@@ -822,36 +1383,103 @@ function openDetail(memory) {
 
   document.body.style.overflow = "hidden";
   els.detail.scrollTop = 0;
+
+  if (memory.hasVideo) {
+    maybeAutoplayStageVideos(token);
+  }
 }
 
 function closeDetail() {
+  abortStageVideoLoads();
+  videoSync.token += 1;
+  videoSync.playOp += 1;
+  videoSync.waitingAutoplay = false;
+  videoSync.playing = false;
+  videoSync.scrubbing = false;
+  videoSync.resumeAfterScrub = false;
+  stopVideoSyncLoop();
   closeLightbox();
+  resetVideoEl(els.detailFrontVideo);
+  resetVideoEl(els.detailBackVideo);
+  releaseStageBlobUrls();
+  els.stageControls.hidden = true;
   state.activeMemory = null;
   document.body.style.overflow = "";
+}
+
+function clearLightboxMedia() {
+  state.lightboxSide = null;
+  els.lightboxImg.removeAttribute("src");
+  els.lightboxImg.alt = "";
+  els.lightboxImg.style.transform = "";
+  els.lightboxImg.classList.remove("is-sideways");
+  els.lightboxImg.hidden = false;
+
+  resetVideoEl(els.lightboxVideo);
+  els.lightboxVideo.style.transform = "";
+  els.lightboxVideo.classList.remove("is-sideways");
+  els.lightboxVideo.hidden = true;
 }
 
 function openLightbox(side) {
   const memory = state.activeMemory;
   if (!memory) return;
+  const isVideo = side === "front" ? memory.frontIsVideo : memory.backIsVideo;
   const src = side === "front" ? memory.frontUrl : memory.backUrl;
+  const poster = side === "front" ? memory.frontPosterUrl : memory.backPosterUrl;
   if (!src) return;
 
   document.activeElement?.blur?.();
   state.lightboxSide = side;
-  els.lightboxImg.src = src;
-  els.lightboxImg.alt = side === "front" ? "Front camera" : "Back camera";
-  snapImageRotation(els.lightboxImg, getRotation(memory, side));
+
+  const { video: stageVideo } = stageEls(side);
+  const useVideo = isVideo && !stageVideo.hidden;
+
+  if (useVideo) {
+    const resumeAt = stageVideo.currentTime || 0;
+    const videoSrc = stageVideo.getAttribute("src") || src;
+    pauseStageVideos();
+
+    els.lightboxImg.hidden = true;
+    els.lightboxImg.removeAttribute("src");
+    els.lightboxVideo.hidden = false;
+    els.lightboxVideo.muted = videoSync.muted;
+    if (poster) els.lightboxVideo.poster = poster;
+    else els.lightboxVideo.removeAttribute("poster");
+    els.lightboxVideo.src = videoSrc;
+    snapImageRotation(els.lightboxVideo, getRotation(memory, side));
+
+    if (resumeAt > 0) {
+      els.lightboxVideo.onloadedmetadata = () => {
+        try {
+          els.lightboxVideo.currentTime = resumeAt;
+        } catch {
+        }
+      };
+    }
+  } else {
+    resetVideoEl(els.lightboxVideo);
+    els.lightboxVideo.hidden = true;
+    els.lightboxImg.hidden = false;
+    els.lightboxImg.src = isVideo ? poster || "" : src;
+    els.lightboxImg.alt = side === "front" ? "Front camera" : "Back camera";
+    snapImageRotation(els.lightboxImg, getRotation(memory, side));
+  }
 
   if (typeof els.lightbox.showModal === "function") {
     els.lightbox.showModal();
   } else {
     els.lightbox.setAttribute("open", "");
   }
+
+  if (useVideo) {
+    els.lightboxVideo.play().catch(() => {});
+  }
 }
 
 function closeLightbox() {
   if (!els.lightbox.open && !els.lightbox.hasAttribute("open")) {
-    state.lightboxSide = null;
+    clearLightboxMedia();
     return;
   }
   if (typeof els.lightbox.close === "function") {
@@ -859,11 +1487,7 @@ function closeLightbox() {
   } else {
     els.lightbox.removeAttribute("open");
   }
-  state.lightboxSide = null;
-  els.lightboxImg.removeAttribute("src");
-  els.lightboxImg.alt = "";
-  els.lightboxImg.style.transform = "";
-  els.lightboxImg.classList.remove("is-sideways");
+  clearLightboxMedia();
 }
 
 const COMMENT_PREVIEW_COUNT = 4;
@@ -1449,7 +2073,7 @@ function setupFilters() {
     setFilterPanelOpen(els.filterPanel.hidden);
   });
 
-  for (const el of [els.captionOnly, els.onTimeOnly, els.lateOnly]) {
+  for (const el of [els.captionOnly, els.onTimeOnly, els.lateOnly, els.videosOnly]) {
     el.addEventListener("change", () => {
       syncFilterToggleState();
       renderGrid();
@@ -1476,17 +2100,40 @@ function setupFilters() {
   els.detail.querySelectorAll("[data-rotate]").forEach((btn) => {
     btn.addEventListener("click", () => rotateMemorySide(btn.dataset.rotate));
   });
+  els.detail.querySelectorAll("[data-expand]").forEach((btn) => {
+    btn.addEventListener("click", () => openLightbox(btn.dataset.expand));
+  });
+  els.detailFrontVideo.addEventListener("click", toggleStagePlay);
+  els.detailBackVideo.addEventListener("click", toggleStagePlay);
+  els.videoPlay.addEventListener("click", toggleStagePlay);
+  els.videoMute.addEventListener("click", toggleStageMute);
+  els.videoSeek.addEventListener("pointerdown", beginScrub);
+  els.videoSeek.addEventListener("input", () => {
+    if (!videoSync.scrubbing) beginScrub();
+    seekStageVideos(Number(els.videoSeek.value) / 1000);
+  });
+  els.videoSeek.addEventListener("change", finishScrub);
+  window.addEventListener("pointerup", finishScrub);
+  window.addEventListener("pointercancel", finishScrub);
   els.detailPrev.addEventListener("click", () => navigateDetail(-1));
   els.detailNext.addEventListener("click", () => navigateDetail(1));
   document.addEventListener("keydown", (e) => {
     if (!els.detail.open && !els.detail.hasAttribute("open")) return;
     if (els.lightbox.open || els.lightbox.hasAttribute("open")) return;
+    if (e.target === els.videoSeek) return;
     if (e.key === "ArrowLeft") {
       e.preventDefault();
       navigateDetail(-1);
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
       navigateDetail(1);
+    } else if (e.key === " " && activeStageVideos().length) {
+      if (e.target?.tagName === "BUTTON" || e.target?.tagName === "A") return;
+      e.preventDefault();
+      toggleStagePlay();
+    } else if ((e.key === "m" || e.key === "M") && activeStageVideos().length) {
+      e.preventDefault();
+      toggleStageMute();
     }
   });
 
@@ -1497,15 +2144,14 @@ function setupFilters() {
     e.stopPropagation();
     closeLightbox();
   });
+  els.lightboxVideo.addEventListener("click", (e) => {
+    e.stopPropagation();
+  });
   els.lightbox.addEventListener("click", (e) => {
     if (e.target === els.lightbox) closeLightbox();
   });
   els.lightbox.addEventListener("close", () => {
-    state.lightboxSide = null;
-    els.lightboxImg.removeAttribute("src");
-    els.lightboxImg.alt = "";
-    els.lightboxImg.style.transform = "";
-    els.lightboxImg.classList.remove("is-sideways");
+    clearLightboxMedia();
     queueMicrotask(() => clearDetailFocus());
   });
 }
